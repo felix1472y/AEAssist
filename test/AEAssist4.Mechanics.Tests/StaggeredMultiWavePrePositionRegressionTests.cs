@@ -1,4 +1,6 @@
 using System.Numerics;
+using AEAssist4.CombatRoutine.Contracts;
+using AEAssist4.Jobs;
 using AEAssist4.Mechanics;
 using Xunit;
 
@@ -214,5 +216,164 @@ public sealed class StaggeredMultiWavePrePositionRegressionTests
         }
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0L, allocated);
+    }
+
+    [Fact]
+    public void CastingCasterInThreeStaggeredBombs_PrePositionsInsteadOfFreezingInL0Stay()
+    {
+        // 复现 t = 89.0s 正在读条的法系/贤者（isCasting=true, slidecastReach=2.7y）：
+        // 不可逃脱的 selfPos 不得污染 anyWithinSlidecast，也不得被断条/滑步软惩罚反压生存导致原地 L0Stay 等死；
+        // 同时因距 prePosTargetSec 仍有宽裕时间，炮台门控不得误打断当前读条。
+        var domain = WalkableDomain.FromArena(P1Arena);
+        var solver = new HybridAvoidanceSolver();
+        var ws = new SolverWorkspace();
+        var cfg = SolverConfig.Default with { SafetyMarginYalms = 0.25f, SnapshotCushionSec = 0.45f, TurretModeEnabled = true };
+
+        var bomb1 = HazardPrimitive.CreateCircle(Bomb1Pos, BombRadius, startSec: 92.000f, endSec: 92.350f, id: 42286u);
+        var bomb2 = HazardPrimitive.CreateCircle(Bomb2Pos, BombRadius, startSec: 94.505f, endSec: 94.855f, id: 42287u);
+        var bomb3 = HazardPrimitive.CreateCircle(Bomb3Pos, BombRadius, startSec: 97.004f, endSec: 97.354f, id: 42288u);
+        ReadOnlySpan<HazardPrimitive> hazards = [bomb1, bomb2, bomb3];
+
+        var combat = CombatValueField.CreateCaster(
+            new Vector2(100f, 100f), targetHitboxRadiusYalms: 3.0f,
+            isCasting: true, remainingCastSec: 1.2f, slidecastReachYalms: 2.7f);
+        var player = new SolverPlayerState
+        {
+            Position = new Vector2(105.53f, 83.06f),
+            MoveSpeedYalmsPerSec = 6.0f,
+            IsCasting = true,
+            RemainingCastSec = 1.2f,
+            EffectiveGcdSec = 2.5f
+        };
+
+        var res = solver.Solve(ws, in domain, hazards, HardConstraintBuffer.Empty, in combat, in player, nowSec: 89.0f, in cfg);
+
+        Assert.NotEqual(SolveTier.L0Stay, res.Tier);
+        Assert.NotEqual(SolveTier.Unavoidable, res.Tier);
+        Assert.True(res.PlanNeedsMove, $"Casting caster must plan pre-position west instead of freezing in L0Stay, got tier={res.Tier}.");
+        Assert.True(res.TargetPoint.X < 98.0f, $"Expected west pre-position target, got {res.TargetPoint}.");
+        var arrivesAfterBomb1Ends = (89.0f + res.EstimatedTravelSec) >= bomb1.EndSec;
+        Assert.True(
+            arrivesAfterBomb1Ends || bomb1.SignedDistance(res.TargetPoint) >= cfg.SafetyMarginYalms - 0.05f,
+            $"Target {res.TargetPoint} (nextWp={res.NextWaypoint}, tier={res.Tier}, travel={res.EstimatedTravelSec:F2}s) must either stay outside Bomb #1 or arrive after Bomb #1 ends.");
+        Assert.True(
+            bomb1.SignedDistance(res.NextWaypoint) >= cfg.SafetyMarginYalms - 0.05f || res.NextWaypoint.X < player.Position.X,
+            $"First waypoint {res.NextWaypoint} must advance west safely along Bomb #1 rim.");
+        Assert.False(res.WantSprint, "Ample slack at t=89.0s should not waste Sprint.");
+        Assert.False(res.MustInterruptCast, "Ample slack at t=89.0s should let caster finish current cast.");
+    }
+
+    [Fact]
+    public void BlackMageInsideLeyLinesAtLethalTwoBombSnapshot_LeavesAnchorAndSprintsToSafety()
+    {
+        // 复现 t = 92.363s 站在黑魔纹（SelfAnchor 50+50 离开悬崖）内的读条黑魔：
+        // 生存超额主导项必须压倒黑魔纹离开悬崖与断条惩罚，立即离开黑魔纹并疾跑撤向西南双安全区。
+        var domain = WalkableDomain.FromArena(P1Arena);
+        var solver = new HybridAvoidanceSolver();
+        var ws = new SolverWorkspace();
+        var cfg = SolverConfig.Default with { SafetyMarginYalms = 0.25f, SnapshotCushionSec = 0.45f, TurretModeEnabled = true };
+
+        var selfPos = new Vector2(105.53f, 83.06f);
+        var zones = SpatialValueZoneSet.Empty;
+        var leyLines = SpatialValueZone.CreateCircle(
+            JobZoneTags.SelfCastSpeedAura, selfPos, 2.85f, 50.0f,
+            ZonePriorityLayer.SelfAnchor,
+            ZoneFlags.IsPrimarySelfAnchor | ZoneFlags.SampleBoundaryRing | ZoneFlags.SuppressExtraClearance,
+            edgeSoftWeightScale: 0.15f, boundarySampleCount: 12);
+        Assert.True(zones.TryAdd(in leyLines));
+
+        var bomb2 = HazardPrimitive.CreateCircle(Bomb2Pos, BombRadius, startSec: 94.505f, endSec: 94.855f, id: 42286u);
+        var bomb3 = HazardPrimitive.CreateCircle(Bomb3Pos, BombRadius, startSec: 97.004f, endSec: 97.354f, id: 42287u);
+        ReadOnlySpan<HazardPrimitive> hazards = [bomb2, bomb3];
+
+        var combat = CombatValueField.CreateCaster(
+            new Vector2(100f, 100f), targetHitboxRadiusYalms: 3.0f,
+            isCasting: true, remainingCastSec: 1.2f, slidecastReachYalms: 2.7f, valueZones: zones);
+        var player = new SolverPlayerState
+        {
+            Position = selfPos,
+            MoveSpeedYalmsPerSec = 6.0f,
+            IsCasting = true,
+            RemainingCastSec = 1.2f,
+            EffectiveGcdSec = 2.5f,
+            ValueZones = zones
+        };
+
+        var res = solver.Solve(ws, in domain, hazards, HardConstraintBuffer.Empty, in combat, in player, nowSec: 92.363f, in cfg);
+
+        Assert.NotEqual(SolveTier.L0Stay, res.Tier);
+        Assert.NotEqual(SolveTier.Unavoidable, res.Tier);
+        Assert.True(res.PlanNeedsMove, $"BLM in Ley Lines must leave anchor to survive Bomb #3, got tier={res.Tier}.");
+        Assert.True(res.NeedsMove);
+        Assert.True(res.WantSprint);
+        Assert.True(bomb2.SignedDistance(res.TargetPoint) >= cfg.SafetyMarginYalms - 0.05f);
+        Assert.True(bomb3.SignedDistance(res.TargetPoint) >= cfg.SafetyMarginYalms - 0.05f);
+    }
+
+    [Fact]
+    public void ComfortablePrePositionNearWave0End_DoesNotFalseTriggerSprintOrCastBreak()
+    {
+        // 验证 Wave 0 尾段（距 Bomb #1 结束仅 0.55s），玩家只需短步向西即可在 prePosTargetSec 前落位，
+        // 死线不得被错误钳制到 wave0MaxEndSec（92.35s）导致宽裕期误断条或误开疾跑。
+        var domain = WalkableDomain.FromArena(P1Arena);
+        var solver = new HybridAvoidanceSolver();
+        var ws = new SolverWorkspace();
+        var cfg = SolverConfig.Default with { SafetyMarginYalms = 0.25f, SnapshotCushionSec = 0.45f, TurretModeEnabled = true };
+
+        var bomb1 = HazardPrimitive.CreateCircle(Bomb1Pos, BombRadius, startSec: 92.000f, endSec: 92.350f, id: 42286u);
+        var bomb2 = HazardPrimitive.CreateCircle(Bomb2Pos, BombRadius, startSec: 94.505f, endSec: 94.855f, id: 42287u);
+        var bomb3 = HazardPrimitive.CreateCircle(Bomb3Pos, BombRadius, startSec: 97.004f, endSec: 97.354f, id: 42288u);
+        ReadOnlySpan<HazardPrimitive> hazards = [bomb1, bomb2, bomb3];
+
+        var combat = CombatValueField.CreateCaster(
+            new Vector2(100f, 100f), targetHitboxRadiusYalms: 3.0f,
+            isCasting: true, remainingCastSec: 0.7f, slidecastReachYalms: 2.7f);
+        var player = new SolverPlayerState
+        {
+            Position = new Vector2(97.0f, 82.8f),
+            MoveSpeedYalmsPerSec = 6.0f,
+            IsCasting = true,
+            RemainingCastSec = 0.7f,
+            EffectiveGcdSec = 2.5f
+        };
+
+        var res = solver.Solve(ws, in domain, hazards, HardConstraintBuffer.Empty, in combat, in player, nowSec: 91.80f, in cfg);
+
+        Assert.False(res.WantSprint, $"Comfortable pre-position at t=91.80s must not waste Sprint (deadline={res.EarliestThreatSec:F2}s, slack={res.SlackToDeadlineSec:F2}s).");
+        Assert.False(res.MustInterruptCast, $"Comfortable pre-position at t=91.80s must not break cast (deadline={res.EarliestThreatSec:F2}s, slack={res.SlackToDeadlineSec:F2}s).");
+    }
+
+    [Fact]
+    public void PersistentVoidzoneInArena_DoesNotCollapsePostWave0ReachOrTriggerSpuriousPrePosition()
+    {
+        // 同场存在远端常驻毒池（EndSec = nowSec + 3600s）与宽裕的两波错峰（Wave 0 结束于 2.0s，Wave 1 起始于 6.0s，
+        // 结束后仍有 21y 充裕逃生窗口而当前仅需 6y）：常驻毒池绝不能把 wave0LatestEndSec 拉成 +3600s 而误触发预站位。
+        var domain = WalkableDomain.FromArena(P1Arena);
+        var solver = new HybridAvoidanceSolver();
+        var ws = new SolverWorkspace();
+        var cfg = SolverConfig.Default with { SafetyMarginYalms = 0.25f, SnapshotCushionSec = 0.45f, TurretModeEnabled = true };
+
+        var persistentVoidzone = HazardPrimitive.CreateCircle(new Vector2(83f, 83f), 3.0f, startSec: 0f, endSec: 3600f, id: 10u);
+        var wave0West = HazardPrimitive.CreateRect(new Vector2(93f, 100f), 0f, 20f, 13f, 20f, startSec: 1.5f, endSec: 2.0f, id: 11u);
+        var wave1East = HazardPrimitive.CreateRect(new Vector2(109f, 100f), 0f, 20f, 11f, 20f, startSec: 6.0f, endSec: 6.5f, id: 12u);
+        ReadOnlySpan<HazardPrimitive> hazards = [persistentVoidzone, wave0West, wave1East];
+
+        // 玩家在 (110, 100)，位于 wave0West (X<=106) 外，但在 wave1East (X>=98) 内（距 X=97.75 仅 12.25y << 21.3y post-Wave-0 可达距离）。
+        var combat = CombatValueField.CreateCaster(
+            new Vector2(100f, 100f), targetHitboxRadiusYalms: 3.0f,
+            isCasting: true, remainingCastSec: 1.5f, slidecastReachYalms: 2.7f);
+        var player = new SolverPlayerState
+        {
+            Position = new Vector2(110f, 100f),
+            MoveSpeedYalmsPerSec = 6.0f,
+            IsCasting = true,
+            RemainingCastSec = 1.5f,
+            EffectiveGcdSec = 2.5f
+        };
+
+        var res = solver.Solve(ws, in domain, hazards, HardConstraintBuffer.Empty, in combat, in player, nowSec: 0f, in cfg);
+
+        Assert.False(res.WantSprint, "Persistent voidzone must not collapse postWave0Reach and cause false Sprint.");
+        Assert.False(res.MustInterruptCast, "Persistent voidzone must not collapse postWave0Reach and cause false cast break.");
     }
 }

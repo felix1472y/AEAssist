@@ -259,7 +259,7 @@ internal static class MultiWaveLookahead
                 var p = domain.ClampWalkable(proj[k], nowSec);
                 p = ProjectOutOfActiveStage0Hazards(ws, in domain, p, nowSec, escapeMargin, stage0Proj, in cfg);
                 AddUniqueFinite(dest, ref count, p);
-                EmitStage0CircleTangentSkirts(ws, in domain, selfPos, p, nowSec, escapeMargin, dest, ref count);
+                EmitStage0CircleTangentSkirts(ws, in domain, selfPos, p, nowSec, escapeMargin, in cfg, dest, ref count);
             }
 
             // 贴墙大圆的单一径向投影若仍被墙体截停在圆内，补充切向射线与场地边界交点并投影出 Stage 0 危险。
@@ -274,7 +274,7 @@ internal static class MultiWaveLookahead
                     var p = domain.ClampWalkable(altProj[k], nowSec);
                     p = ProjectOutOfActiveStage0Hazards(ws, in domain, p, nowSec, escapeMargin, stage0Proj, in cfg);
                     AddUniqueFinite(dest, ref count, p);
-                    EmitStage0CircleTangentSkirts(ws, in domain, selfPos, p, nowSec, escapeMargin, dest, ref count);
+                    EmitStage0CircleTangentSkirts(ws, in domain, selfPos, p, nowSec, escapeMargin, in cfg, dest, ref count);
                 }
             }
 
@@ -613,6 +613,7 @@ internal static class MultiWaveLookahead
     {
         var l0 = cfg.EffectiveTuning.L0;
         var rayCount = Math.Clamp(l0.CircleExitRayCount, 1, 8);
+        var stage0WindowSec = MathF.Max(3.0f, cfg.L0HorizonSafeSec);
         Span<Vector2> altScratch = stackalloc Vector2[16];
         for (var iter = 0; iter < 2; iter++)
         {
@@ -621,7 +622,7 @@ internal static class MultiWaveLookahead
             for (var i = 0; i < ws.ActiveHazardCount; i++)
             {
                 ref readonly var h = ref ws.Hazards[i];
-                if (h.Kind == HazardKind.KnockbackPreImage || h.EndSec <= nowSec || h.StartSec > nowSec + 3.0f)
+                if (h.Kind == HazardKind.KnockbackPreImage || h.EndSec <= nowSec || h.StartSec > nowSec + stage0WindowSec)
                     continue;
                 var evalSec = MathF.Max(nowSec, h.StartSec);
                 var sdf = h.SignedDistanceAt(p, evalSec);
@@ -689,6 +690,7 @@ internal static class MultiWaveLookahead
         Vector2 futureTarget,
         float nowSec,
         float escapeMargin,
+        in SolverConfig cfg,
         Span<Vector2> dest,
         ref int count)
     {
@@ -699,11 +701,12 @@ internal static class MultiWaveLookahead
         if (chordLenSq < 1.0f)
             return;
         var chordLen = MathF.Sqrt(chordLenSq);
+        var stage0WindowSec = MathF.Max(3.0f, cfg.L0HorizonSafeSec);
 
         for (var i = 0; i < ws.ActiveHazardCount && count < dest.Length; i++)
         {
             ref readonly var h = ref ws.Hazards[i];
-            if (h.Kind != HazardKind.Circle || h.IsInvertedSafeZone || h.DangerWeight <= 0f || h.EndSec <= nowSec || h.StartSec > nowSec + 3.0f)
+            if (h.Kind != HazardKind.Circle || h.IsInvertedSafeZone || h.DangerWeight <= 0f || h.EndSec <= nowSec || h.StartSec > nowSec + stage0WindowSec)
                 continue;
             var evalSec = MathF.Max(nowSec, h.StartSec);
             var atT = h.AtTime(evalSec);
