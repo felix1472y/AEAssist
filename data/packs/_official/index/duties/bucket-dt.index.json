@@ -1641,14 +1641,14 @@
       "variant": "main",
       "root": "bundle",
       "path": "duties/m10ndaringdevils/scripts",
-      "sha256": "3a6db0be1218cfed3f5f559f23a6ec795aa4cd7fd666ada31f5351cf89ba57f9",
+      "sha256": "20d4a3b6353e54a67992d7296836f3a9dd37de80dc2c3cb7685f4735af3d6a1e",
       "sourceId": "_official",
       "territoryId": 1322,
       "scriptDirectory": "duties/m10ndaringdevils/scripts",
       "files": [
         {
           "path": "duties/m10ndaringdevils/scripts/M10ndaringdevilsEncounterScript.cs",
-          "sha256": "42a661392bfa49c23fd23687bec1d53d520c8bc6c4d1e79e8a8d51a5a87005d4"
+          "sha256": "49d3cf31b1b0d275eb9ddcc0fb6683adc7d03ad392d2ab1807fb4d5d30cacf56"
         }
       ]
     },
@@ -1658,11 +1658,11 @@
       "variant": "ecs-m10ndaringdevils",
       "root": "bundle",
       "path": "duties/m10ndaringdevils/timeline/forecast.json",
-      "sha256": "2b098e0727b4871c9cb4194061bab8e518c99102e944878787eb442f82d0de9a",
+      "sha256": "ba468b968b6e8f218cd203f6807b04bfd269bf54ff1e1aa489c65d2e4ea85015",
       "sourceId": "_official",
       "territoryId": 1322,
       "encounterId": "ecs-m10ndaringdevils",
-      "encounterHash": "9e5e2dcd4d248ed9"
+      "encounterHash": "b20aa7dcb4b116a5"
     },
     {
       "dutyKey": "m11n",

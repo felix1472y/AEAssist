@@ -24,6 +24,15 @@ public sealed class M10ndaringdevilsEncounterScript : EcsEncounterModule
     public const uint OidXtremeAether = 0x4B55u;
     public const uint OidXtremeBros = 0x4BDEu;
 
+    // Flame puddle EventObj DataIds (verified in live T1322 combat log + M10S parity).
+    public const uint OidPuddleAlleyOopInferno = 0x1EBF31u;
+    public const uint OidPuddlePyrorotation = 0x1EBF32u;
+    public const uint OidPuddleCutbackBlaze = 0x1EBF34u;
+    public const uint OidPuddleBlastingSnap = 0x1EBF35u;
+
+    private const float Deg15Rad = 15f * (MathF.PI / 180f);
+    private const float Deg30Rad = 30f * (MathF.PI / 180f);
+
     // Orchestration & instant ActionIds (verified in FFLogs M10N kills + Lumina).
     public const uint AidUnknownB578 = 46456u;
     public const uint AidUnknownB579 = 46457u;
@@ -155,6 +164,7 @@ public sealed class M10ndaringdevilsEncounterScript : EcsEncounterModule
             originSource: AoeOriginSource.CastLocation,
             defaultDurationSec: 7.1f));
         ActivatePersistentComponent(new ArenaChangesComponent(this));
+        ActivatePersistentComponent(new M10nVoidzonesComponent(this));
         ActivatePersistentComponent(new DaringDevilsOwnershipComponent(this));
     }
 
@@ -237,6 +247,92 @@ public sealed class M10ndaringdevilsEncounterScript : EcsEncounterModule
             sink.SubmitHazard(HazardSpec.Donut(
                 ArenaCenterXZ, ArenaCircleRadiusYalms, 30f, hazStart, _donutEndSec,
                 HazardCertainty.DeterministicStatic, 0UL, 0x01200010u, dangerWeight: 5f, actionId: 0u));
+        }
+    }
+
+    /// <summary>
+    /// Scans all four verified M10N EventObj flame puddle voidzones and emits static ground hazards while active.
+    /// </summary>
+    private sealed class M10nVoidzonesComponent : EncounterComponent
+    {
+        private const int MaxPuddles = 32;
+
+        private struct PuddleEntry
+        {
+            public ulong EntityId;
+            public uint DataId;
+            public Vector2 PosXZ;
+            public float FacingRad;
+        }
+
+        private readonly PuddleEntry[] _puddles = new PuddleEntry[MaxPuddles];
+        private int _count;
+
+        public M10nVoidzonesComponent(EncounterModule module) : base(module) { }
+
+        public override ComponentLifetime Lifetime => ComponentLifetime.ModulePersistent;
+
+        public override void Reset()
+        {
+            Array.Clear(_puddles, 0, _count);
+            _count = 0;
+        }
+
+        public override void Update(in EncounterWorldView world)
+        {
+            _count = 0;
+            for (var i = 0; i < world.Actors.Length && _count < MaxPuddles; i++)
+            {
+                var actor = world.Actors[i];
+                if (actor.EventState == 7)
+                    continue;
+                if (actor.DataId != OidPuddleAlleyOopInferno
+                    && actor.DataId != OidPuddlePyrorotation
+                    && actor.DataId != OidPuddleCutbackBlaze
+                    && actor.DataId != OidPuddleBlastingSnap)
+                    continue;
+                _puddles[_count++] = new PuddleEntry
+                {
+                    EntityId = actor.EntityId,
+                    DataId = actor.DataId,
+                    PosXZ = actor.PosXZ,
+                    FacingRad = actor.FacingRad
+                };
+            }
+        }
+
+        public override void Emit(in EncounterWorldView world, IMechanicSink sink)
+        {
+            var startSec = world.NowSec;
+            var endSec = world.NowSec + 3600f;
+            for (var i = 0; i < _count; i++)
+            {
+                ref readonly var p = ref _puddles[i];
+                var id = HazardSpec.InstanceId(p.DataId, p.EntityId);
+                switch (p.DataId)
+                {
+                    case OidPuddleAlleyOopInferno:
+                        sink.SubmitHazard(HazardSpec.Circle(
+                            p.PosXZ, 5f, startSec, endSec,
+                            HazardCertainty.DeterministicStatic, p.EntityId, id, dangerWeight: 2.5f, actionId: AidAlleyOopInfernoAoe));
+                        break;
+                    case OidPuddlePyrorotation:
+                        sink.SubmitHazard(HazardSpec.Circle(
+                            p.PosXZ, 6f, startSec, endSec,
+                            HazardCertainty.DeterministicStatic, p.EntityId, id, dangerWeight: 2.5f, actionId: AidPyrotationResolve));
+                        break;
+                    case OidPuddleCutbackBlaze:
+                        sink.SubmitHazard(HazardSpec.Cone(
+                            p.PosXZ, p.FacingRad, 60f, Deg30Rad, startSec, endSec,
+                            HazardCertainty.DeterministicStatic, p.EntityId, id, dangerWeight: 2.5f, actionId: AidCutbackBlazeResolve));
+                        break;
+                    case OidPuddleBlastingSnap:
+                        sink.SubmitHazard(HazardSpec.Cone(
+                            p.PosXZ, p.FacingRad, 60f, Deg15Rad, startSec, endSec,
+                            HazardCertainty.DeterministicStatic, p.EntityId, id, dangerWeight: 2.5f, actionId: AidBlastingSnapCone));
+                        break;
+                }
+            }
         }
     }
 
